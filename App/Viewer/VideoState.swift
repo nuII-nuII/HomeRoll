@@ -42,6 +42,12 @@ final class VideoState {
         duration = Double(asset.durationMs ?? 0) / 1000
         started = Date(); log = []; source = ""
         note("open video, \(Int(duration)) s")
+        if GoogleAlbumImages.contains(asset.id) {
+            guard let url = GoogleAlbumImages.shared.videoURL(asset.id) else { unplayable = true; return }
+            let remote = AVURLAsset(url: url, options: [AVURLAssetHTTPCookiesKey: [HTTPCookie]()])
+            begin(asset, av: remote, local: false, googleAlbum: true)
+            return
+        }
         // Liegt das Video auch auf diesem iPhone, spielt es von dort (wie die Immich-App und Apple): sofort da,
         // egal ob der Server es umwandeln kann
         guard LocalCopy.allowed else { note("no photo access, using server"); beginServer(asset); return }
@@ -61,7 +67,7 @@ final class VideoState {
         begin(asset, av: ImmichClient.shared.avAsset(url), local: false)
     }
 
-    private func begin(_ asset: Asset, av: AVURLAsset, local: Bool) {
+    private func begin(_ asset: Asset, av: AVURLAsset, local: Bool, googleAlbum: Bool = false) {
         let p = AVPlayer(playerItem: AVPlayerItem(asset: av))
         p.isMuted = muted
         player = p
@@ -74,6 +80,15 @@ final class VideoState {
         }
         observeEnd(p)
         watch(p)
+        if googleAlbum {
+            let want = asset.id
+            Task { [weak self] in
+                guard (try? await av.load(.isPlayable)) != true, let self, self.id == want else { return }
+                self.unplayable = true
+                self.pause()
+            }
+            return
+        }
         loadFrames(av)
         let want = asset.id
         Task { [weak self] in

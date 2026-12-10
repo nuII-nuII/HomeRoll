@@ -66,6 +66,10 @@ struct LoginView: View {
                         ssoButton(o).buttonStyle(.glassProminent)
                     }
                 }
+                Button("Google Photos shared album", systemImage: "photo.on.rectangle") {
+                    app.showGooglePhotos = true
+                }
+                .buttonStyle(.glass)
                 Spacer(); Spacer()
             }
             .frame(maxWidth: 520)   // iPad: Formular nicht über die ganze Breite

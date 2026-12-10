@@ -49,6 +49,7 @@ struct ViewerView: View {
     }
 
     private var current: Asset? { assets.first { $0.id == selection } }
+    private var isGoogleAlbum: Bool { assets.first.map { GoogleAlbumImages.contains($0.id) } ?? false }
 
     var body: some View {
         ZStack {
@@ -127,7 +128,7 @@ struct ViewerView: View {
         // Text/Objekte im Foto erkennen, sobald es gezeigt wird (VisionKit, auf dem iPhone)
         .task(id: "\(selection)\(stripScrubbing)") {
             analysis.lookUp = false
-            if !stripScrubbing, let a = current { await analysis.analyze(a) }
+            if !isGoogleAlbum, !stripScrubbing, let a = current { await analysis.analyze(a) }
         }
         .overlay(alignment: .top) { VStack { BusyBadge(); ToastBadge() } }
         .actionSheets($sheet)
@@ -191,8 +192,10 @@ struct ViewerView: View {
     /// Foto steht (nicht nur vorbeigewischt): merken, Video starten (wie Apple sofort), sonst anhalten.
     private func settled(_ id: String) {
         guard !id.isEmpty else { return }
-        RecentStore.add(id, to: .recentlyViewed)
-        if let a = current, a.isVideo, !Connectivity.shared.serverOffline { video.attach(a); video.play() } else { video.stop() }
+        if !isGoogleAlbum { RecentStore.add(id, to: .recentlyViewed) }
+        if let a = current, a.isVideo, isGoogleAlbum || !Connectivity.shared.serverOffline {
+            video.attach(a); video.play()
+        } else { video.stop() }
     }
 
     private func topBar(_ a: Asset) -> some View {
@@ -204,9 +207,13 @@ struct ViewerView: View {
             .glassEffect(.regular.interactive(), in: .circle)
             Spacer()
             VStack(spacing: 1) {
-                Text(Fmt.relativeDay(a.date)).font(.system(size: 16, weight: .semibold))
-                Text(Fmt.time.string(from: a.date) + (a.city.map { " · \($0)" } ?? ""))
-                    .font(.system(size: 12)).opacity(0.8)
+                if isGoogleAlbum, a.date == .distantPast {
+                    Text("Google Photos").font(.system(size: 16, weight: .semibold))
+                } else {
+                    Text(Fmt.relativeDay(a.date)).font(.system(size: 16, weight: .semibold))
+                    Text(Fmt.time.string(from: a.date) + (a.city.map { " · \($0)" } ?? ""))
+                        .font(.system(size: 12)).opacity(0.8)
+                }
             }
             .foregroundStyle(.white)
             .padding(.horizontal, 16).padding(.vertical, 6)
@@ -221,7 +228,7 @@ struct ViewerView: View {
                 .accessibilityLabel(video.muted ? String(localized: "Ton an") : String(localized: "Ton aus"))
                 AirPlayButton().frame(width: 46, height: 46).glassEffect(.regular.interactive(), in: .circle)
             }
-            if !a.isLocalOnly {
+            if !isGoogleAlbum, !a.isLocalOnly {
             Menu {
                 AssetMenu(assets: [a], style: .viewer, present: { sheet = $0 }) { removeLocal(a) }
                 if a.isVideo {
@@ -275,7 +282,10 @@ struct ViewerView: View {
     }
 
     @ViewBuilder private func bottomBar(_ a: Asset) -> some View {
-        if a.isLocalOnly { localBar(a) } else if a.trashedAt != nil { trashBar(a) } else { normalBar(a) }
+        if isGoogleAlbum { Color.clear.frame(height: 10) }
+        else if a.isLocalOnly { localBar(a) }
+        else if a.trashedAt != nil { trashBar(a) }
+        else { normalBar(a) }
     }
 
     /// Noch nicht gesichert: Bearbeiten, Favorit usw. gehen erst, wenn das Foto auf dem Server ist
@@ -414,7 +424,8 @@ private struct Page: View {
                 VideoPage(asset: asset, video: video, chrome: $chrome)
             } else {
                 ZoomableImage(asset: asset, chrome: $chrome, live: isCurrent ? live : .live,
-                              analysis: isCurrent ? analysis : nil, dragging: dragging)
+                              analysis: isCurrent && !GoogleAlbumImages.contains(asset.id) ? analysis : nil,
+                              dragging: dragging, isCurrent: isCurrent)
             }
         }
     }
@@ -497,6 +508,7 @@ private struct ZoomableImage: View {
     var analysis: PhotoAnalysis? = nil
     /// Wischen nach unten läuft: 3D-Knopf weg (GitHub #63)
     var dragging = false
+    var isCurrent = false
     @State private var exposure: UIImage?
     @State private var scale: CGFloat = 1
     @State private var playLive = false
@@ -513,14 +525,14 @@ private struct ZoomableImage: View {
         // Zoom wie in Fotos über eine UIScrollView (GitHub #52): Pinch am Fingerpunkt, gezoomt frei schieben mit
         // Schwung und Abfedern am Rand, Doppeltipp zoomt an die getippte Stelle. Ungezoomt ist das Schieben aus,
         // damit Blättern (TabView) und Wischen zum Schließen wie bisher gehen.
-        ZoomScroll(ratio: asset.ratio, pixelWidth: full.map { $0.size.width * $0.scale } ?? 0, scale: $scale, active: analysis != nil,
+        ZoomScroll(ratio: asset.ratio, pixelWidth: full.map { $0.size.width * $0.scale } ?? 0, scale: $scale, active: analysis != nil || (isCurrent && GoogleAlbumImages.contains(asset.id)),
                    onTap: { withAnimation(.easeInOut(duration: 0.2)) { chrome.toggle() } }) {
             layers.environment(app)
         }
         .ignoresSafeArea()
         .overlay(alignment: .bottom) {
             // ohne Server: gespeicherte Vorschau statt Original (wie Apple bei „Speicher optimieren“)
-            if Connectivity.shared.serverOffline && chrome && scale <= 1.01 {
+            if !GoogleAlbumImages.contains(asset.id), Connectivity.shared.serverOffline && chrome && scale <= 1.01 {
                 OfflineBadge(text: String(localized: "Offline – Vorschau, Original nicht verfügbar")).padding(.bottom, 170)
             }
         }
@@ -621,8 +633,11 @@ private struct VideoPage: View {
         }
         .ignoresSafeArea()
         .overlay {
-            if video.id == asset.id, video.unplayable { UnplayableVideoNote() }
-            else if video.id != asset.id, Connectivity.shared.serverOffline {
+            if video.id == asset.id, video.unplayable {
+                if GoogleAlbumImages.contains(asset.id) {
+                    Text("Could not play this Google Photos video.").foregroundStyle(.white)
+                } else { UnplayableVideoNote() }
+            } else if !GoogleAlbumImages.contains(asset.id), video.id != asset.id, Connectivity.shared.serverOffline {
                 VStack(spacing: 10) {
                     Image(systemName: "play.slash.fill").font(.system(size: 40))
                     Text(String(localized: "Video braucht Verbindung zum Server")).font(.headline)
@@ -631,7 +646,7 @@ private struct VideoPage: View {
             }
         }
         .onChange(of: Connectivity.shared.serverOffline) { _, off in
-            if !off, video.id.isEmpty || video.id == asset.id { video.attach(asset); video.play() }
+            if !GoogleAlbumImages.contains(asset.id), !off, video.id.isEmpty || video.id == asset.id { video.attach(asset); video.play() }
         }
     }
 }

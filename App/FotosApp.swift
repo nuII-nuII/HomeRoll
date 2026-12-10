@@ -23,6 +23,7 @@ struct FotosApp: App {
     }
 
     var body: some Scene {
+        @Bindable var app = app
         WindowGroup {
             Group {
                 if app.loggedIn { RootView() } else { LoginView() }
@@ -30,6 +31,9 @@ struct FotosApp: App {
             .environment(app)
             .environment(timeline)
             .appTheme(app.theme)
+            .fullScreenCover(isPresented: $app.showGooglePhotos) {
+                GoogleAlbumView().appTheme(app.theme)
+            }
             .onReceive(NotificationCenter.default.publisher(for: .sessionExpired)) { _ in
                 app.loggedIn = false
             }
@@ -121,6 +125,7 @@ final class AppModel {
     var showBackup = false
     var scale: LibraryScale = .all
     var showSearch = false
+    var showGooglePhotos = false
     /// Suchbegriff aus Siri/Kurzbefehlen (wird von der Suche übernommen)
     var pendingQuery: String?
     /// Aus Spotlight/Link: diese Sammlung öffnen (CollectionsView übernimmt sie in den Navigationspfad)

@@ -356,7 +356,7 @@ final class DenseCell: UICollectionViewCell {
         let c = ImageCache.shared
         if let i = c.get("\(a.id)-thumbnail") { image.image = i; return }
         image.image = nil
-        guard c.hash(a.id) != nil || a.isLocalOnly else { return }
+        guard c.hash(a.id) != nil || a.isLocalOnly || (load && GoogleAlbumImages.contains(a.id)) else { return }
         let want = a.id
         // Beim Wechsel in diese Stufe entstehen ~600 Kacheln auf einmal → Unschärfe-Bild und Datei vom iPhone
         // im Hintergrund holen, sonst blockiert der Hauptthread über eine Sekunde.
@@ -410,6 +410,7 @@ struct PhotoGrid: UIViewRepresentable {
     /// SwiftUI-Fußzeile unter dem letzten Objekt (wie Apples Mediathek-Fußzeile)
     var footer: AnyView? = nil
     var footerHeight: CGFloat = 92
+    var readOnly = false
 
     func makeCoordinator() -> Coordinator { Coordinator() }
 
@@ -459,7 +460,7 @@ struct PhotoGrid: UIViewRepresentable {
             cell.show(c.parent.items[i], load: c.columns < GridZoom.steps.last!)
         }
         v.dataSource = c; v.delegate = c; v.prefetchDataSource = c
-        v.dragDelegate = c; v.dragInteractionEnabled = true
+        v.dragDelegate = c; v.dragInteractionEnabled = !readOnly
         let pinch = UIPinchGestureRecognizer(target: c, action: #selector(Coordinator.pinch(_:)))
         pinch.delegate = c          // neben dem Scrollen erkennen (sonst nimmt das Wischen beide Finger)
         v.addGestureRecognizer(pinch)
@@ -480,7 +481,7 @@ struct PhotoGrid: UIViewRepresentable {
         controller.view = v
         if old.autoplay != autoplay { c.updateAutoplay() }
         if let footer, let h = c.footerHost { h.rootView = footer }
-        let bottom = 96 + (v.window?.safeAreaInsets.bottom ?? 34) + (c.footerHost != nil ? footerHeight + 6 : 0)
+        let bottom = (readOnly ? 12 : 96) + (v.window?.safeAreaInsets.bottom ?? 34) + (c.footerHost != nil ? footerHeight + 6 : 0)
         if v.contentInset.top != topInset || v.contentInset.bottom != bottom {
             v.contentInset = UIEdgeInsets(top: topInset, left: 0, bottom: bottom, right: 0)
             v.verticalScrollIndicatorInsets = v.contentInset
@@ -605,7 +606,7 @@ struct PhotoGrid: UIViewRepresentable {
         // MARK: Kontextmenü (langes Drücken) – UIKit statt SwiftUI-.contextMenu an jeder Kachel
 
         func collectionView(_ cv: UICollectionView, contextMenuConfigurationForItemsAt ips: [IndexPath], point: CGPoint) -> UIContextMenuConfiguration? {
-            guard parent.selection == nil, columns < GridZoom.dense, let ip = ips.first, ip.item < parent.items.count,
+            guard !parent.readOnly, parent.selection == nil, columns < GridZoom.dense, let ip = ips.first, ip.item < parent.items.count,
                   case .asset(let a, _) = parent.items[ip.item], !a.isLocalOnly else { return nil }
             let menu = parent.menu
             return UIContextMenuConfiguration(identifier: ip.item as NSNumber, previewProvider: { PreviewController(asset: a) },

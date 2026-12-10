@@ -97,6 +97,14 @@ final class ImageCache: @unchecked Sendable {
         cache.setObject(img, forKey: k as NSString, cost: Int(img.size.width * img.size.height * img.scale * img.scale * 4))
     }
 
+    func evictGoogleMedia(_ id: String) {
+        for size in ["thumbnail", "preview", "fullsize"] {
+            let key = "\(id)-\(size)"
+            cache.removeObject(forKey: key as NSString)
+            lock.withLock { inflight.removeValue(forKey: key)?.task.cancel() }
+        }
+    }
+
     private func kind(_ size: ImmichClient.Size) -> OfflineStore.Kind? {
         size == .thumbnail ? .thumbnail : size == .preview ? .preview : nil
     }
@@ -119,6 +127,9 @@ final class ImageCache: @unchecked Sendable {
                     let img = await LocalPending.image(String(id.dropFirst(LocalPending.prefix.count)), size)
                     if let img { self?.set(key, img) }
                     return img
+                }
+                if GoogleAlbumImages.contains(id) {
+                    return await GoogleAlbumImages.shared.load(id, size: size, key: key)
                 }
                 if let i = await self?.loadStored(id, size) { return i }
                 guard !Task.isCancelled, let self else { return nil }
@@ -213,7 +224,7 @@ final class ImageCache: @unchecked Sendable {
     func loadStored(_ id: String, _ size: ImmichClient.Size) async -> UIImage? {
         let key = "\(id)-\(size.rawValue)"
         if let i = get(key) { return i }
-        guard let k = kind(size) else { return nil }
+        guard !GoogleAlbumImages.contains(id), let k = kind(size) else { return nil }
         let img = await Task.detached(priority: .userInitiated) { () -> UIImage? in
             guard let d = OfflineStore.shared.data(k, id) else { return nil }
             return ImageCache.decode(d)

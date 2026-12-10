@@ -1,0 +1,45 @@
+name: Build SideStore IPA
+
+on:
+  push:
+    branches: [experiment/google-photos]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - name: Select Xcode 26
+        run: |
+          set -euo pipefail
+          xcode="$(find /Applications -maxdepth 1 -name 'Xcode_26.*.app' | sort -V | tail -n 1)"
+          test -n "$xcode"
+          sudo xcode-select --switch "$xcode/Contents/Developer"
+          xcodebuild -version
+      - name: Install XcodeGen
+        run: brew install xcodegen
+      - name: Test shared album decoding
+        run: |
+          swiftc -swift-version 6 App/GooglePhotos/SharedGoogleAlbum.swift tools/test_shared_google_album.swift -o "${RUNNER_TEMP}/test-shared-google-album"
+          "${RUNNER_TEMP}/test-shared-google-album"
+      - name: Build and verify IPA
+        run: |
+          ./build-ipa.sh
+          unzip -t build-ipa/HomeRoll.ipa
+          unzip -Z1 build-ipa/HomeRoll.ipa | grep -Fx 'Payload/HomeRoll.app/HomeRoll'
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: HomeRoll-GooglePhotos-IPA
+          path: build-ipa/HomeRoll.ipa
+          if-no-files-found: error
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: failure()
+        with:
+          name: HomeRoll-build-log
+          path: build-ipa.log
+          if-no-files-found: ignore

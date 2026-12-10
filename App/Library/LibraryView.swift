@@ -160,6 +160,7 @@ struct LibraryHeader: View {
         Divider()
         Button(String(localized: "Einstellungen", table: "Theme"), systemImage: "gearshape") { app.showSettings = true }
         Button(String(localized: "Aktualisieren"), systemImage: "arrow.clockwise") { Task { await timeline.reload() } }
+        Button("Google Photos shared album", systemImage: "photo.on.rectangle") { app.showGooglePhotos = true }
         Button(String(localized: "Abmelden"), systemImage: "rectangle.portrait.and.arrow.right", role: .destructive) { confirmSignOut = true }
     }
 
